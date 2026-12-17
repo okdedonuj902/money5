@@ -19,14 +19,23 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 
-// 資料庫：手機網路不穩時，自動改用較穩定的連線方式，避免一直卡在「載入中」
+// 資料庫：直接固定使用「長輪詢」連線。
+// 手機（尤其是 iPhone Safari／主畫面捷徑、行動網路）常常連不上預設的即時連線，
+// 「自動偵測」又要等很久才會切換，所以這裡一開始就用最穩定的方式。
 export const db = initializeFirestore(app, {
-  experimentalAutoDetectLongPolling: true,
+  experimentalForceLongPolling: true,
 });
 
-// 登入：iPhone 的 Safari／主畫面捷徑偶爾會讓 IndexedDB 卡住，
-// 所以依序準備多種儲存方式，哪個能用就用哪個。App.jsx 裡的 getAuth(getApp()) 會拿到這一份。
+// 登入：手機上 IndexedDB 偶爾會整個卡死，會讓畫面永遠停在「載入中」。
+// 所以手機改用 localStorage 保存登入狀態，完全不碰 IndexedDB；
+// 電腦維持原本的順序，已登入的狀態不會被登出。
+const isMobile =
+  /Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); // iPad 桌面版模式
+
 initializeAuth(app, {
-  persistence: [indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence],
+  persistence: isMobile
+    ? [browserLocalPersistence, browserSessionPersistence]
+    : [indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence],
   popupRedirectResolver: browserPopupRedirectResolver,
 });

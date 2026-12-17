@@ -593,7 +593,10 @@ export default function App() {
   useEffect(()=>{
     // 若之前改用「跳轉登入」，回來時在這裡接收結果
     getRedirectResult(auth).catch(e=>setError("登入失敗（"+e.code+"）"));
-    return onAuthStateChanged(auth, u=>setUser(u||null));
+    // 保險：登入狀態 10 秒都沒回應（手機瀏覽器偶爾會卡住），就先顯示登入畫面，不要一直轉圈
+    const t=setTimeout(()=>setUser(u=>u===undefined?null:u),10000);
+    const off=onAuthStateChanged(auth, u=>{ clearTimeout(t); setUser(u||null); });
+    return ()=>{ clearTimeout(t); off(); };
   },[]);
 
   async function login() {
@@ -618,7 +621,7 @@ export default function App() {
   const box  = {background:T.card,borderRadius:20,padding:"32px 24px",width:"100%",maxWidth:360,textAlign:"center",boxShadow:"0 2px 12px rgba(0,0,0,0.06)"};
   const btn  = {width:"100%",padding:14,background:T.accent,color:"#fff",border:"none",borderRadius:14,fontSize:15,fontWeight:700,cursor:"pointer",fontFamily:"inherit"};
 
-  if(user===undefined) return <div style={{...wrap,color:T.muted,fontSize:16,flexDirection:"column"}}><div>❤️ 載入中…</div><SlowHint/></div>;
+  if(user===undefined) return <div style={{...wrap,color:T.muted,fontSize:16,flexDirection:"column"}}><div>❤️ 載入中…</div><div style={{fontSize:12,marginTop:6}}>（1/2 確認登入）</div><SlowHint/></div>;
 
   if(!user) return (
     <div style={wrap}>
@@ -654,9 +657,6 @@ function FinanceApp({ user, onLogout }) {
   const [records,     setRecords]     = useState([]);
   const [categories,  setCategories]  = useState(DEFAULT_CATEGORIES);
   const [calcIcon,    setCalcIcon]    = useState({emoji:"🧮",img:null});
-  const [footerImg,   setFooterImg]   = useState(null);
-  const [footerPos,   setFooterPos]   = useState({x:50,y:35,zoom:1,h:84,fit:"cover"}); // 首頁照片的顯示位置／縮放／高度
-  const footerPosLoaded = useRef(false);
   const [loading,     setLoading]     = useState(true);
   const [loadErr,     setLoadErr]     = useState("");
   const [tab,         setTab]         = useState("home");
@@ -726,12 +726,12 @@ function FinanceApp({ user, onLogout }) {
     const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-5);
     const cutoff=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-01`;
     const q = recordsAll ? collection(db,"records") : query(collection(db,"records"),where("date",">=",cutoff));
-    const u=onSnapshot(q,snap=>{ setRecords(snap.docs.map(d=>({id:d.id,...d.data()}))); setLoading(false); },err=>{ console.error(err); setLoadErr((err&&err.code)||"error"); }); 
-    return u;
+    const t=setTimeout(()=>setLoadErr(e=>e||"timeout"),12000); // 12 秒還沒收到資料就顯示提示
+    const u=onSnapshot(q,snap=>{ clearTimeout(t); setLoadErr(""); setRecords(snap.docs.map(d=>({id:d.id,...d.data()}))); setLoading(false); },err=>{ clearTimeout(t); console.error(err); setLoadErr((err&&err.code)||"error"); });
+    return ()=>{ clearTimeout(t); u(); };
   },[recordsAll]);
   useEffect(()=>{ const u=onSnapshot(doc(db,"settings","categories"),snap=>{ if(snap.exists()&&snap.data().list?.length>0) setCategories(snap.data().list); }); return u; },[]);
   useEffect(()=>{ const u=onSnapshot(doc(db,"settings","calcIcon"),snap=>{ if(snap.exists()) setCalcIcon(snap.data()); }); return u; },[]);
-  useEffect(()=>{ if(loading) return; /* 首頁照片等記帳載入完才下載，加快開啟速度 */ const u=onSnapshot(doc(db,"settings","footerImg"),snap=>{ if(snap.exists()){ const d=snap.data(); setFooterImg(d.url||null); if(d.pos){ setFooterPos(p=>({...p,...d.pos})); } footerPosLoaded.current=true; } }); return u; },[loading]);
   useEffect(()=>{ setDoc(doc(db,"settings","calcIcon"),calcIcon); },[calcIcon]);
 
   // ── 信用卡 & 存款 ──
@@ -1032,9 +1032,6 @@ function FinanceApp({ user, onLogout }) {
   }
 
   async function saveCategories(cats) { await setDoc(doc(db,"settings","categories"),{list:cats}); setCategories(cats); }
-  async function saveFooterImg(url)   { const c=await compressImage(url,640,0.75); setFooterImg(c); setDoc(doc(db,"settings","footerImg"),{url:c},{merge:true}); }
-  function removeFooterImg()          { setFooterImg(null); setDoc(doc(db,"settings","footerImg"),{url:null},{merge:true}); }
-  function updateFooterPos(patch){ setFooterPos(p=>{ const n={...p,...patch}; clearTimeout(window.__fpT); window.__fpT=setTimeout(()=>{ setDoc(doc(db,"settings","footerImg"),{pos:n},{merge:true}); },500); return n; }); }
 
   async function handleAdd(data)  { await addDoc(collection(db,"records"),data); setFormState(null); }
   async function handleEdit(data) {
@@ -1055,6 +1052,7 @@ function FinanceApp({ user, onLogout }) {
     <div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",background:T.bg,fontFamily:"'Noto Serif TC',serif",color:T.muted,fontSize:16}}>
       <div style={{textAlign:"center",padding:24,lineHeight:1.8}}>
         ❤️ 載入中…
+        <div style={{fontSize:12,marginTop:6}}>（2/2 讀取記帳資料）</div>
         <SlowHint/>
         {loadErr && <div style={{marginTop:12,fontSize:13,color:T.danger}}>無法連線到資料庫（{loadErr}）<br/>請重新登入，或檢查 Firestore 規則</div>}
       </div>
@@ -1082,17 +1080,12 @@ function FinanceApp({ user, onLogout }) {
           </div>
           <div style={{display:"flex",gap:10,marginBottom:14,alignItems:"stretch"}}>
             <button onClick={()=>setFormState({mode:"add"})}
-              style={{flexShrink:0,alignSelf:"flex-start",width:84,height:84,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:2,background:T.accent,color:"#fff",border:"none",borderRadius:16,cursor:"pointer",fontFamily:"inherit",boxShadow:`0 3px 10px ${T.accent}44`}}>
+              style={{flex:1,height:72,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:2,background:T.accent,color:"#fff",border:"none",borderRadius:16,cursor:"pointer",fontFamily:"inherit",boxShadow:`0 3px 10px ${T.accent}44`}}>
               <svg width="34" height="34" viewBox="0 0 64 64" style={{display:"block"}} aria-hidden="true">
                 <path d="M26 6 h12 a4 4 0 0 1 4 4 v12 h12 a4 4 0 0 1 4 4 v12 a4 4 0 0 1 -4 4 h-12 v12 a4 4 0 0 1 -4 4 h-12 a4 4 0 0 1 -4 -4 v-12 h-12 a4 4 0 0 1 -4 -4 v-12 a4 4 0 0 1 4 -4 h12 v-12 a4 4 0 0 1 4 -4z" fill="#FFE98A"/>
               </svg>
               <span style={{fontSize:12,fontWeight:700,letterSpacing:0.3}}>新增支出</span>
             </button>
-            <div style={{flex:1,height:footerPos.h,minHeight:84,borderRadius:16,overflow:"hidden",background:footerImg?T.headerBg:T.accentLight,display:"flex",alignItems:"center",justifyContent:"center"}}>
-              {footerImg
-                ? <img src={footerImg} alt="" style={{width:"100%",height:"100%",objectFit:footerPos.fit==="contain"?"contain":"cover",objectPosition:`${footerPos.x}% ${footerPos.y}%`,transform:`scale(${footerPos.zoom})`,transformOrigin:`${footerPos.x}% ${footerPos.y}%`,display:"block"}}/>
-                : <span style={{fontSize:11,color:T.muted,textAlign:"center",padding:"0 8px",lineHeight:1.6}}>🖼️ 到「設定」→「照片」<br/>上傳你們的照片</span>}
-            </div>
           </div>
           <div style={{display:"flex",borderTop:`1px solid ${T.border}`,overflowX:"auto"}}>
             {[["home","明細"],["income","月收入"],["credit","信用卡"],["savings","存款"],["settings","設定"]].map(([k,l])=>(
@@ -1801,7 +1794,7 @@ function FinanceApp({ user, onLogout }) {
           {/* 預算 */}
           {tab==="settings" && (
             <div style={{display:"flex",gap:8,marginBottom:14,overflowX:"auto"}}>
-              {[["budget","💰 預算"],["recurring","🔄 固定支出"],["category","🏷️ 分類"],["reminder","📧 提醒"],["photo","🖼️ 照片"]].map(([k,l])=>(
+              {[["budget","💰 預算"],["recurring","🔄 固定支出"],["category","🏷️ 分類"],["reminder","📧 提醒"]].map(([k,l])=>(
                 <button key={k} onClick={()=>setSetSub(k)}
                   style={{flex:1,flex:"1 0 auto",padding:"10px 10px",borderRadius:12,fontSize:12,fontWeight:700,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap",
                     border:`1.5px solid ${setSub===k?T.accent:T.border}`,background:setSub===k?T.accent:"#fff",color:setSub===k?"#fff":T.muted}}>
@@ -1930,51 +1923,6 @@ function FinanceApp({ user, onLogout }) {
           )}
 
           {/* 固定支出 */}
-          {tab==="settings" && setSub==="photo" && (
-            <div style={{...cardSt}}>
-              <div style={{fontSize:14,fontWeight:700,color:T.ink,marginBottom:4}}>🖼️ 首頁照片</div>
-              <div style={{fontSize:12,color:T.muted,marginBottom:14,lineHeight:1.7}}>這張照片會顯示在首頁最上方、「新增支出」按鈕的右邊。</div>
-              {footerImg && (
-                <>
-                  <div style={{fontSize:12,color:T.muted,marginBottom:6}}>預覽（首頁實際看到的樣子）</div>
-                  <div style={{display:"flex",justifyContent:"center",marginBottom:14}}>
-                    <div style={{width:270,maxWidth:"100%",height:footerPos.h,borderRadius:16,overflow:"hidden",background:T.headerBg,border:`1px dashed ${T.border}`,boxSizing:"border-box"}}>
-                      <img src={footerImg} alt="" style={{width:"100%",height:"100%",objectFit:footerPos.fit==="contain"?"contain":"cover",objectPosition:`${footerPos.x}% ${footerPos.y}%`,transform:`scale(${footerPos.zoom})`,transformOrigin:`${footerPos.x}% ${footerPos.y}%`,display:"block"}}/>
-                    </div>
-                  </div>
-                  <div style={{fontSize:12,fontWeight:700,color:T.ink,marginBottom:6}}>顯示方式</div>
-                  <div style={{display:"flex",gap:0,borderRadius:10,overflow:"hidden",border:`1.5px solid ${T.border}`,marginBottom:14}}>
-                    {[["cover","填滿（會裁掉邊緣）"],["contain","完整顯示（空白補底色）"]].map(([v,l])=>(
-                      <button key={v} onClick={()=>updateFooterPos({fit:v})}
-                        style={{flex:1,padding:"9px 4px",border:"none",background:(footerPos.fit||"cover")===v?T.accent:"#fff",color:(footerPos.fit||"cover")===v?"#fff":T.muted,fontSize:12,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>{l}</button>
-                    ))}
-                  </div>
-                  {[["y","⬆️⬇️ 上下位置",0,100,1,"頭頂","腳"],["x","⬅️➡️ 左右位置",0,100,1,"左","右"],["zoom","🔍 縮小／放大",0.3,3,0.05,"縮小","放大"],["h","↕️ 照片高度",84,200,2,"小","大"]].map(([k,l,mn,mx,st,a,b])=>(
-                    <div key={k} style={{marginBottom:12}}>
-                      <div style={{fontSize:12,fontWeight:700,color:T.ink,marginBottom:4}}>{l}</div>
-                      <input type="range" min={mn} max={mx} step={st} value={footerPos[k]} onChange={e=>updateFooterPos({[k]:+e.target.value})} style={{width:"100%",accentColor:T.accent}}/>
-                      <div style={{display:"flex",justifyContent:"space-between",fontSize:10,color:T.muted}}><span>{a}</span><span>{b}</span></div>
-                    </div>
-                  ))}
-                  <button onClick={()=>updateFooterPos({x:50,y:35,zoom:1,h:84,fit:"cover"})}
-                    style={{width:"100%",marginBottom:12,padding:"9px 0",background:"#fff",color:T.muted,border:`1.5px solid ${T.border}`,borderRadius:10,fontSize:12,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>恢復預設</button>
-                </>
-              )}
-              <label style={{display:"block",cursor:"pointer"}}>
-                <div style={{padding:"12px 0",textAlign:"center",background:T.accent,color:"#fff",borderRadius:12,fontSize:13,fontWeight:700}}>
-                  {footerImg?"更換照片":"📷 上傳照片"}
-                </div>
-                <input type="file" accept="image/*" style={{display:"none"}} onChange={e=>{const f=e.target.files?.[0];if(f)imgReader(f,saveFooterImg);e.target.value="";}}/>
-              </label>
-              {footerImg && (
-                <button onClick={removeFooterImg}
-                  style={{width:"100%",marginTop:8,padding:"11px 0",background:"#fff",color:T.danger,border:`1.5px solid ${T.danger}66`,borderRadius:12,fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>
-                  移除照片
-                </button>
-              )}
-            </div>
-          )}
-
           {tab==="settings" && setSub==="reminder" && (
             <div style={{...cardSt}}>
               <div style={{fontSize:14,fontWeight:700,color:T.ink,marginBottom:4}}>📧 每月提醒信</div>
